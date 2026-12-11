@@ -2,12 +2,13 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="theme-color" content="#000000">
 <title>LEVON</title>
 <style>
   * { box-sizing: border-box; }
   html, body { margin: 0; width: 100%; height: 100%; background: #000; }
+  html, body, #layout, #game, #game ruffle-player { touch-action: none; }
   body { color: #fff; overflow: hidden; font-family: system-ui, sans-serif; }
   #layout {
     --side: 0px;
@@ -62,6 +63,11 @@
   .touch #layout.portrait #dpad { left: calc(env(safe-area-inset-left) + 10px); }
   .touch #layout.portrait #actions { right: calc(env(safe-area-inset-right) + 10px); }
   .touch #layout.portrait #hint { display: block; position: absolute; top: calc(env(safe-area-inset-top) + 8px); left: 0; right: 0; }
+#layout #dpad { position:relative; width:var(--side)!important; height:var(--side); border-radius:50%; background:radial-gradient(circle,#494949,#242424); border:2px solid #777; place-items:center; grid-template:1fr / 1fr; }
+.touch #layout.portrait #dpad {position:absolute;}
+#knob {width:46%;aspect-ratio:1;border-radius:50%;background:#999;border:2px solid #ccc;pointer-events:none;}
+#layout #actions {grid-template-columns:1fr;grid-template-rows:auto auto;justify-items:center;gap:6px;}
+#layout #actions .menu {position:fixed;right:calc(env(safe-area-inset-right) + 8px);top:calc(env(safe-area-inset-top) + 6px);width:44px;height:38px;z-index:3;}
 </style>
 <script>
 window.RufflePlayer = window.RufflePlayer || {};
@@ -75,12 +81,7 @@ window.RufflePlayer.config = {
 </head>
 <body>
 <main id="layout">
-  <div id="dpad" class="controls" aria-label="Movement">
-    <button class="key" data-code="ArrowUp" aria-label="Up" type="button">↑</button>
-    <button class="key" data-code="ArrowLeft" aria-label="Left" type="button">←</button>
-    <button class="key" data-code="ArrowRight" aria-label="Right" type="button">→</button>
-    <button class="key" data-code="ArrowDown" aria-label="Down" type="button">↓</button>
-  </div>
+  <div id="dpad" class="controls" aria-label="Movement"><span id="knob"></span></div>
   <div id="game"><div id="status">Loading LEVON…</div></div>
   <div id="actions" class="controls" aria-label="Attacks and combo list">
     <button class="key menu" data-code="KeyP" aria-label="Combos" type="button">P</button>
@@ -119,14 +120,14 @@ window.RufflePlayer.config = {
     if (isTouch) {
       const key = landscape ? clamp(Math.floor(Math.min(W * .055, H * .19)), 30, 58)
                             : clamp(Math.floor(W * .12), 36, 58);
-      const attack = Math.round(key * 1.25);
+      const attack = Math.round(key * 1.75);
       const menu = Math.max(28, Math.round(key * .72));
       layout.style.setProperty("--key", key + "px");
       layout.style.setProperty("--attack", attack + "px");
       layout.style.setProperty("--menu", menu + "px");
       if (landscape) {
         // Equal side regions keep the 4:3 picture centered; controls never cover it.
-        const side = Math.max(3 * key + 6, 2 * attack + 7);
+        const side = 3 * key + 6;
         layout.style.setProperty("--side", side + "px");
         document.getElementById("dpad").style.width = side + "px";
         document.getElementById("actions").style.width = side + "px";
@@ -134,7 +135,8 @@ window.RufflePlayer.config = {
       } else {
         document.getElementById("dpad").style.width = "";
         document.getElementById("actions").style.width = "";
-        const controlHeight = Math.max(3 * key + 6, attack + menu + 12);
+        layout.style.setProperty("--side", (3 * key + 6) + "px");
+        const controlHeight = Math.max(3 * key + 6, 2 * attack + 6);
         layout.style.setProperty("--bottom", "calc(env(safe-area-inset-bottom) + 12px)");
         availableH -= controlHeight + 68;
       }
@@ -197,6 +199,36 @@ window.RufflePlayer.config = {
     held.clear();
   }
 
+  const pad = document.getElementById("dpad");
+  const knob = document.getElementById("knob");
+  let owner = null, directions = [];
+  const sectors = [["Right"],["Right","Down"],["Down"],["Down","Left"],["Left"],["Left","Up"],["Up"],["Up","Right"]];
+  function steer(next) {
+    for (const d of directions) if (!next.includes(d)) send("keyup","Arrow"+d);
+    for (const d of next) if (!directions.includes(d)) send("keydown","Arrow"+d);
+    directions = next;
+  }
+  function stickMove(e) {
+    if (owner !== e.pointerId) return;
+    const r = pad.getBoundingClientRect(), radius = r.width / 2;
+    const x = e.clientX-r.left-radius, y = e.clientY-r.top-radius;
+    const distance = Math.hypot(x,y), scale = Math.min(1,radius*.51/(distance||1));
+    knob.style.transform = "translate("+x*scale+"px,"+y*scale+"px)";
+    steer(distance < radius*.20 ? [] : sectors[(Math.round(Math.atan2(y,x)*4/Math.PI)+8)%8]);
+  }
+  function stickEnd(e) {
+    if (owner === null || (e.pointerId !== undefined && e.pointerId !== owner)) return;
+    steer([]); owner=null; knob.style.transform="";
+  }
+  pad.addEventListener("pointerdown", e=>{
+    if (!ready || owner !== null || e.button !== 0) return;
+    e.preventDefault(); focusPlayer(); owner=e.pointerId;
+    pad.setPointerCapture(owner); stickMove(e);
+  });
+  pad.addEventListener("pointermove",stickMove);
+  for (const type of ["pointerup","pointercancel","lostpointercapture"]) pad.addEventListener(type,stickEnd);
+  window.addEventListener("blur",stickEnd);
+  document.addEventListener("visibilitychange",()=>{if(document.hidden) stickEnd({});});
   for (const button of buttons) {
     button.addEventListener("pointerdown", event => {
       if (event.button !== 0 || !ready) return;
@@ -213,6 +245,25 @@ window.RufflePlayer.config = {
     button.addEventListener("lostpointercapture", event => endFinger(event.pointerId));
     button.addEventListener("contextmenu", event => event.preventDefault());
   }
+  // Safari may still interpret rapid touchscreen taps or pinches as page zoom.
+  // Cancel only the zoom gestures; leave ordinary game taps and pointer events intact.
+  let lastTouchEnd = 0;
+  document.addEventListener("touchend", event => {
+    const now = Date.now();
+    if (now - lastTouchEnd < 350 && event.cancelable) event.preventDefault();
+    lastTouchEnd = now;
+  }, { passive: false });
+  document.addEventListener("touchmove", event => {
+    if (event.touches.length > 1 && event.cancelable) event.preventDefault();
+  }, { passive: false });
+  for (const type of ["gesturestart", "gesturechange", "gestureend"]) {
+    document.addEventListener(type, event => {
+      if (event.cancelable) event.preventDefault();
+    }, { passive: false });
+  }
+  document.addEventListener("dblclick", event => {
+    if (touch() && event.cancelable) event.preventDefault();
+  }, { passive: false });
   window.addEventListener("pointerup", event => endFinger(event.pointerId), true);
   window.addEventListener("pointercancel", event => endFinger(event.pointerId), true);
   window.addEventListener("blur", releaseAll);
