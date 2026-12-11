@@ -1,21 +1,245 @@
-<!DOCTYPE html>
-<html>
+<!doctype html>
+<html lang="en">
 <head>
-    <meta charset="UTF-8">
-    <title>LEVON</title>
-    <script src="https://unpkg.com/@ruffle-rs/ruffle"></script>
-    <style>
-        body {
-            margin: 0;
-            background: black;
-            display: flex;
-            justify-content: center;
-            align-items: center;
-            height: 100vh;
-        }
-    </style>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#000000">
+<title>LEVON</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; width: 100%; height: 100%; background: #000; }
+  body { color: #fff; overflow: hidden; font-family: system-ui, sans-serif; }
+  #layout {
+    --side: 0px;
+    position: fixed; inset: 0;
+    display: flex; align-items: center; justify-content: center;
+    padding: env(safe-area-inset-top) env(safe-area-inset-right)
+             env(safe-area-inset-bottom) env(safe-area-inset-left);
+    overflow: hidden;
+  }
+  #game { position: relative; flex: 0 0 auto; width: 0; height: 0; background: #000; }
+  #game ruffle-player { display: block; width: 100%; height: 100%; outline: none; }
+  #status { position: absolute; inset: 0; display: grid; align-content: center; justify-items: center;
+    padding: 16px; text-align: center; font-size: 13px; color: #b7b7b7; pointer-events: none; }
+  #status[hidden] { display: none; }
+  .controls { display: none; touch-action: none; -webkit-user-select: none; user-select: none;
+    -webkit-touch-callout: none; }
+  .key {
+    display: grid; place-items: center;
+    border: 1px solid #797979; background: #242424; color: #f4f4f4;
+    border-radius: 12px; padding: 0; font: bold 21px/1 system-ui, sans-serif;
+    touch-action: none; cursor: pointer; user-select: none; -webkit-user-select: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .key.is-held { background: #666; border-color: #fff; transform: scale(.95); }
+  .key.action { background: #592820; border-color: #a76c50; border-radius: 50%; }
+  .key.action.is-held { background: #be6236; border-color: #ffd19e; }
+  .key.menu { font-size: 15px; border-radius: 9px; }
+  #dpad {
+    grid-template-columns: repeat(3, var(--key));
+    grid-template-rows: repeat(3, var(--key));
+    gap: 3px;
+  }
+  [data-code="ArrowUp"] { grid-area: 1 / 2; }
+  [data-code="ArrowLeft"] { grid-area: 2 / 1; }
+  [data-code="ArrowRight"] { grid-area: 2 / 3; }
+  [data-code="ArrowDown"] { grid-area: 3 / 2; }
+  #actions {
+    grid-template-columns: repeat(2, var(--attack));
+    grid-template-rows: var(--menu) var(--attack);
+    column-gap: 7px; row-gap: 12px; align-items: center; justify-items: center;
+  }
+  #actions .action { width: var(--attack); height: var(--attack); }
+  #actions .menu { grid-column: 1 / 3; width: calc(var(--attack) * 1.2); height: var(--menu); }
+  #hint { display: none; color: #aaa; font-size: 11px; text-align: center; }
+  .touch #dpad, .touch #actions { display: grid; flex: 0 0 auto; }
+  .touch #layout { gap: 6px; }
+  .touch #layout.landscape { flex-direction: row; }
+  .touch #layout.landscape #dpad, .touch #layout.landscape #actions { align-self: center; }
+  .touch #layout.portrait { flex-direction: column; justify-content: center; gap: 12px; }
+  .touch #layout.portrait #game { order: 0; }
+  .touch #layout.portrait #dpad, .touch #layout.portrait #actions { position: absolute; bottom: var(--bottom); }
+  .touch #layout.portrait #dpad { left: calc(env(safe-area-inset-left) + 10px); }
+  .touch #layout.portrait #actions { right: calc(env(safe-area-inset-right) + 10px); }
+  .touch #layout.portrait #hint { display: block; position: absolute; top: calc(env(safe-area-inset-top) + 8px); left: 0; right: 0; }
+</style>
+<script>
+window.RufflePlayer = window.RufflePlayer || {};
+window.RufflePlayer.config = {
+  scale: "showAll",
+  forceScale: true,
+  allowFullscreen: false
+};
+</script>
+<script src="https://unpkg.com/@ruffle-rs/ruffle"></script>
 </head>
 <body>
-    <embed src="levon.swf" width="960" height="720">
+<main id="layout">
+  <div id="dpad" class="controls" aria-label="Movement">
+    <button class="key" data-code="ArrowUp" aria-label="Up" type="button">↑</button>
+    <button class="key" data-code="ArrowLeft" aria-label="Left" type="button">←</button>
+    <button class="key" data-code="ArrowRight" aria-label="Right" type="button">→</button>
+    <button class="key" data-code="ArrowDown" aria-label="Down" type="button">↓</button>
+  </div>
+  <div id="game"><div id="status">Loading LEVON…</div></div>
+  <div id="actions" class="controls" aria-label="Attacks and combo list">
+    <button class="key menu" data-code="KeyP" aria-label="Combos" type="button">P</button>
+    <button class="key action" data-code="KeyA" aria-label="Attack A" type="button">A</button>
+    <button class="key action" data-code="KeyS" aria-label="Attack S" type="button">S</button>
+  </div>
+  <aside id="hint">Rotate your phone for landscape play</aside>
+</main>
+<script>
+(() => {
+  "use strict";
+  const layout = document.getElementById("layout");
+  const game = document.getElementById("game");
+  const status = document.getElementById("status");
+  const buttons = [...document.querySelectorAll("[data-code]")];
+  const byCode = new Map(buttons.map(b => [b.dataset.code, b]));
+  const keyCodes = { ArrowUp: 38, ArrowLeft: 37, ArrowRight: 39, ArrowDown: 40, KeyA: 65, KeyS: 83, KeyP: 80 };
+  const clamp = (n, lo, hi) => Math.max(lo, Math.min(hi, n));
+  const coarse = matchMedia("(pointer: coarse)");
+  const touch = () => coarse.matches || (navigator.maxTouchPoints > 0 && matchMedia("(hover: none)").matches);
+  let player = null;
+  let ready = false;
+  const fingers = new Map();
+  const held = new Map();
+
+  function resize() {
+    const isTouch = touch();
+    document.body.classList.toggle("touch", isTouch);
+    const style = getComputedStyle(layout);
+    const W = layout.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+    const H = layout.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
+    const landscape = W >= H;
+    layout.classList.toggle("landscape", landscape);
+    layout.classList.toggle("portrait", !landscape);
+    let availableW = W, availableH = H;
+    if (isTouch) {
+      const key = landscape ? clamp(Math.floor(Math.min(W * .055, H * .19)), 30, 58)
+                            : clamp(Math.floor(W * .12), 36, 58);
+      const attack = Math.round(key * 1.25);
+      const menu = Math.max(28, Math.round(key * .72));
+      layout.style.setProperty("--key", key + "px");
+      layout.style.setProperty("--attack", attack + "px");
+      layout.style.setProperty("--menu", menu + "px");
+      if (landscape) {
+        // Equal side regions keep the 4:3 picture centered; controls never cover it.
+        const side = Math.max(3 * key + 6, 2 * attack + 7);
+        layout.style.setProperty("--side", side + "px");
+        document.getElementById("dpad").style.width = side + "px";
+        document.getElementById("actions").style.width = side + "px";
+        availableW -= 2 * side + 12;
+      } else {
+        document.getElementById("dpad").style.width = "";
+        document.getElementById("actions").style.width = "";
+        const controlHeight = Math.max(3 * key + 6, attack + menu + 12);
+        layout.style.setProperty("--bottom", "calc(env(safe-area-inset-bottom) + 12px)");
+        availableH -= controlHeight + 68;
+      }
+    }
+    const width = Math.max(1, Math.floor(Math.min(availableW, availableH * 4 / 3)));
+    const height = Math.max(1, Math.floor(width * 3 / 4));
+    game.style.width = width + "px";
+    game.style.height = height + "px";
+    // In portrait, reserve the lower part for controls; leave the upper picture clear.
+    game.style.marginBottom = isTouch && !landscape ? (H - availableH - 28) + "px" : "0";
+  }
+
+  function send(type, code) {
+    if (!ready || !player) return;
+    const key = code.startsWith("Key") ? code.slice(3).toLowerCase() : code;
+    const event = new KeyboardEvent(type, {
+      key, code, keyCode: keyCodes[code], which: keyCodes[code],
+      bubbles: true, composed: true, cancelable: true, repeat: false
+    });
+    player.dispatchEvent(event);
+  }
+  function focusPlayer() {
+    if (ready && player) player.focus({ preventScroll: true });
+  }
+  function press(code) {
+    const count = held.get(code) || 0;
+    held.set(code, count + 1);
+    if (count === 0) {
+      focusPlayer();
+      byCode.get(code).classList.add("is-held");
+      send("keydown", code);
+    }
+  }
+  function release(code) {
+    const count = held.get(code) || 0;
+    if (count <= 1) {
+      held.delete(code);
+      byCode.get(code).classList.remove("is-held");
+      if (count) send("keyup", code);
+    } else held.set(code, count - 1);
+  }
+  function moveFinger(id, next) {
+    const old = fingers.get(id);
+    if (old === next) return;
+    if (old) release(old);
+    fingers.set(id, next);
+    if (next) press(next);
+  }
+  function endFinger(id) {
+    if (!fingers.has(id)) return;
+    moveFinger(id, null);
+    fingers.delete(id);
+  }
+  function releaseAll() {
+    for (const id of [...fingers.keys()]) endFinger(id);
+    for (const code of [...held.keys()]) {
+      send("keyup", code);
+      byCode.get(code).classList.remove("is-held");
+    }
+    held.clear();
+  }
+
+  for (const button of buttons) {
+    button.addEventListener("pointerdown", event => {
+      if (event.button !== 0 || !ready) return;
+      event.preventDefault(); // Keep focus inside the Flash player.
+      if (fingers.has(event.pointerId)) endFinger(event.pointerId);
+      try { button.setPointerCapture(event.pointerId); } catch (_) {}
+      moveFinger(event.pointerId, button.dataset.code);
+    });
+    button.addEventListener("pointermove", event => {
+      if (!fingers.has(event.pointerId)) return;
+      const target = document.elementFromPoint(event.clientX, event.clientY)?.closest("[data-code]");
+      moveFinger(event.pointerId, target?.dataset.code || null);
+    });
+    button.addEventListener("lostpointercapture", event => endFinger(event.pointerId));
+    button.addEventListener("contextmenu", event => event.preventDefault());
+  }
+  window.addEventListener("pointerup", event => endFinger(event.pointerId), true);
+  window.addEventListener("pointercancel", event => endFinger(event.pointerId), true);
+  window.addEventListener("blur", releaseAll);
+  document.addEventListener("visibilitychange", () => { if (document.hidden) releaseAll(); });
+  window.addEventListener("resize", resize);
+  if (window.visualViewport) window.visualViewport.addEventListener("resize", resize);
+  coarse.addEventListener?.("change", resize);
+  resize();
+
+  async function start() {
+    try {
+      const ruffle = window.RufflePlayer.newest();
+      player = ruffle.createPlayer();
+      player.id = "player";
+      player.tabIndex = 0;
+      game.prepend(player);
+      await player.ruffle().load({ url: "./levon.swf", scale: "showAll", forceScale: true });
+      ready = true;
+      status.hidden = true;
+      resize();
+    } catch (error) {
+      status.textContent = "Could not load LEVON. Reload the page or check that levon.swf is next to index.html.";
+      console.error(error);
+    }
+  }
+  start();
+})();
+</script>
 </body>
 </html>
