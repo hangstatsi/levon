@@ -2,13 +2,12 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#000000">
 <title>LEVON</title>
 <style>
   * { box-sizing: border-box; }
   html, body { margin: 0; width: 100%; height: 100%; background: #000; }
-  html, body, #layout, #game, #game ruffle-player { touch-action: none; }
   body { color: #fff; overflow: hidden; font-family: system-ui, sans-serif; }
   #layout {
     --side: 0px;
@@ -214,25 +213,6 @@ window.RufflePlayer.config = {
     button.addEventListener("lostpointercapture", event => endFinger(event.pointerId));
     button.addEventListener("contextmenu", event => event.preventDefault());
   }
-  // Safari may still interpret rapid touchscreen taps or pinches as page zoom.
-  // Cancel only the zoom gestures; leave ordinary game taps and pointer events intact.
-  let lastTouchEnd = 0;
-  document.addEventListener("touchend", event => {
-    const now = Date.now();
-    if (now - lastTouchEnd < 350 && event.cancelable) event.preventDefault();
-    lastTouchEnd = now;
-  }, { passive: false });
-  document.addEventListener("touchmove", event => {
-    if (event.touches.length > 1 && event.cancelable) event.preventDefault();
-  }, { passive: false });
-  for (const type of ["gesturestart", "gesturechange", "gestureend"]) {
-    document.addEventListener(type, event => {
-      if (event.cancelable) event.preventDefault();
-    }, { passive: false });
-  }
-  document.addEventListener("dblclick", event => {
-    if (touch() && event.cancelable) event.preventDefault();
-  }, { passive: false });
   window.addEventListener("pointerup", event => endFinger(event.pointerId), true);
   window.addEventListener("pointercancel", event => endFinger(event.pointerId), true);
   window.addEventListener("blur", releaseAll);
